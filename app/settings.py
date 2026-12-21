@@ -22,7 +22,6 @@ DB_PORT = int(os.environ["DB_PORT"])
 DB_NAME = os.environ["DB_NAME"]
 DB_DRIVER = os.environ["DB_DRIVER"]
 DB_PASS = os.environ["DB_PASS"]
-INITIALLY_AVAILABLE_DB = os.environ["INITIALLY_AVAILABLE_DB"]
 
 PAYPAL_BUSINESS_EMAIL = os.environ["PAYPAL_BUSINESS_EMAIL"]
 
