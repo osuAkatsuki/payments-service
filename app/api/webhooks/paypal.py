@@ -401,10 +401,11 @@ async def process_notification(
     # make writes to the database
     if settings.SHOULD_WRITE_TO_USERS_DB:
         async with clients.database.transaction():
-            await users.partial_update(
-                user_id=user_id,
-                privileges=privileges,
+            await users.grant_akatsuki_plus(
+                user_id,
+                months=donation_months,
                 donor_expire=donor_expire,
+                privileges=privileges,
             )
 
             await user_badges.delete_by_user_id(user_id)
