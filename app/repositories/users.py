@@ -26,6 +26,7 @@ class User(TypedDict):
     whitelist: int
     clan_id: int
     userpage_allowed: int
+    akatsuki_plus_months: int
 
 
 async def fetch_by_user_id(user_id: int) -> User | None:
@@ -52,23 +53,25 @@ async def fetch_by_username(username: str) -> User | None:
     return cast(User, dict(user._mapping)) if user is not None else None
 
 
-async def partial_update(
+async def grant_akatsuki_plus(
     user_id: int,
-    donor_expire: int | None = None,
-    privileges: int | None = None,
+    *,
+    months: int,
+    donor_expire: int,
+    privileges: int,
 ) -> None:
-    if donor_expire is None and privileges is None:
-        return None
-
+    """Give a user the months that were bought, and add them to all that were ever bought for them."""
     await clients.database.execute(
         query=f"""\
             UPDATE users
-            SET donor_expire = COALESCE(:donor_expire, donor_expire),
-                privileges = COALESCE(:privileges, privileges)
+            SET donor_expire = :donor_expire,
+                privileges = :privileges,
+                akatsuki_plus_months = akatsuki_plus_months + :months
             WHERE id = :user_id
         """,
         values={
             "user_id": user_id,
+            "months": months,
             "donor_expire": donor_expire,
             "privileges": privileges,
         },

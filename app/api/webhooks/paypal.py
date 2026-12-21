@@ -401,19 +401,32 @@ async def process_notification(
     # make writes to the database
     if settings.SHOULD_WRITE_TO_USERS_DB:
         async with clients.database.transaction():
-            await users.partial_update(
-                user_id=user_id,
-                privileges=privileges,
+            # PayPal can send a notification twice at once. The second one waits here
+            # until the first is saved, and must not grant anything.
+            is_new = await notifications.insert(
+                transaction_id=transaction_id,
+                notification=notification,
+            )
+            if not is_new:
+                logging.warning(
+                    "Failed to process IPN notification",
+                    extra={
+                        "reason": "transaction_already_processed",
+                        "transaction_id": transaction_id,
+                        "request_id": x_request_id,
+                    },
+                )
+                return Response(status_code=200)
+
+            await users.grant_akatsuki_plus(
+                user_id,
+                months=donation_months,
                 donor_expire=donor_expire,
+                privileges=privileges,
             )
 
             await user_badges.delete_by_user_id(user_id)
             for badge_id in user_badge_ids:
                 await user_badges.insert(user_id, badge_id)
-
-            await notifications.insert(
-                transaction_id=transaction_id,
-                notification=notification,
-            )
 
     return Response(status_code=200)
