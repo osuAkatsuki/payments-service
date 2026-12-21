@@ -1,29 +1,18 @@
-import asyncio
 import logging
-import time
 import urllib.parse
 import uuid
-from datetime import datetime
-from typing import Any
 
 import httpx
-from discord_webhook import AsyncDiscordWebhook
-from discord_webhook.webhook import DiscordEmbed
 from fastapi import APIRouter
 from fastapi import Header
 from fastapi import Request
 from fastapi import Response
-from tenacity import retry
-from tenacity import stop_after_attempt
-from tenacity import wait_exponential_jitter
 
+from app import akatsuki_plus
 from app import clients
 from app import settings
-from app.reliability import retry_if_exception_network_related
 from app.repositories import notifications
-from app.repositories import user_badges
 from app.repositories import users
-
 
 router = APIRouter()
 
@@ -37,65 +26,6 @@ PAYPAL_VERIFY_URL = (
 )
 
 ACCEPTED_CURRENCIES = {"USD"}
-
-BADGE_LIMIT = 6
-SUPPORTER_BADGE_ID = 36
-PREMIUM_BADGE_ID = 59
-
-I32_MAX = (1 << 31) - 1
-
-
-class Privileges:
-    SUPPORTER = 4  # Deprecated legacy role
-    PREMIUM = 8388608
-
-
-PREMIUM_MONTHLY_PRICE = 5.0
-
-
-def months_to_seconds(months: int) -> float:
-    return months * (60 * 60 * 24 * 30)
-
-
-def calculate_premium_price(months: int) -> float:
-    return round(months * PREMIUM_MONTHLY_PRICE, 2)
-
-
-@retry(
-    stop=stop_after_attempt(7),
-    wait=wait_exponential_jitter(initial=1, max=60, exp_base=2, jitter=1),
-    retry=retry_if_exception_network_related(),
-)
-async def send_discord_webhook(webhook: AsyncDiscordWebhook) -> None:
-    await webhook.execute()
-
-
-def schedule_failure_webhook(fields: dict[str, Any]) -> None:
-    webhook = AsyncDiscordWebhook(
-        url=settings.DISCORD_WEBHOOK_URL,
-        embeds=[
-            DiscordEmbed(
-                title="Failed to grant donation perks to user",
-                fields=[{"name": k, "value": str(v)} for k, v in fields.items()],
-                color=0xFF0000,
-            ),
-        ],
-    )
-    asyncio.create_task(send_discord_webhook(webhook))
-
-
-def schedule_success_webhook(fields: dict[str, Any]) -> None:
-    webhook = AsyncDiscordWebhook(
-        url=settings.DISCORD_WEBHOOK_URL,
-        embeds=[
-            DiscordEmbed(
-                title="Successfully granted donation perks to user",
-                fields=[{"name": k, "value": str(v)} for k, v in fields.items()],
-                color=0x00FF00,
-            ),
-        ],
-    )
-    asyncio.create_task(send_discord_webhook(webhook))
 
 
 @router.post("/webhooks/paypal_ipn")
@@ -161,7 +91,7 @@ async def process_notification(
                 "request_id": x_request_id,
             },
         )
-        schedule_failure_webhook(
+        akatsuki_plus.schedule_failure_webhook(
             fields={
                 "Reason": "incomplete_payment",
                 "Payment Status": notification["payment_status"],
@@ -183,7 +113,7 @@ async def process_notification(
                 "request_id": x_request_id,
             },
         )
-        schedule_failure_webhook(
+        akatsuki_plus.schedule_failure_webhook(
             fields={
                 "Reason": "transaction_already_processed",
                 "Transaction ID": transaction_id,
@@ -202,7 +132,7 @@ async def process_notification(
                 "request_id": x_request_id,
             },
         )
-        schedule_failure_webhook(
+        akatsuki_plus.schedule_failure_webhook(
             fields={
                 "Reason": "wrong_paypal_business_email",
                 "Business": notification["business"],
@@ -223,7 +153,7 @@ async def process_notification(
                 "request_id": x_request_id,
             },
         )
-        schedule_failure_webhook(
+        akatsuki_plus.schedule_failure_webhook(
             fields={
                 "Reason": "non_accpeted_currency",
                 "Currency": donation_currency,
@@ -247,7 +177,7 @@ async def process_notification(
                 "request_id": x_request_id,
             },
         )
-        schedule_failure_webhook(
+        akatsuki_plus.schedule_failure_webhook(
             fields={
                 "Reason": "no_user_identification",
                 "Request ID": x_request_id,
@@ -264,7 +194,7 @@ async def process_notification(
                 "request_id": x_request_id,
             },
         )
-        schedule_failure_webhook(
+        akatsuki_plus.schedule_failure_webhook(
             fields={
                 "Reason": "user_not_found",
                 "Custom Fields": custom_fields,
@@ -289,7 +219,7 @@ async def process_notification(
     )
 
     if donation_tier == "premium":
-        calculated_price = calculate_premium_price(donation_months)
+        calculated_price = akatsuki_plus.calculate_premium_price(donation_months)
     elif donation_tier == "supporter":
         logging.warning(
             "A user attempted to purchase supporter after it's been deprecated",
@@ -299,7 +229,7 @@ async def process_notification(
                 "username": username,
             },
         )
-        schedule_failure_webhook(
+        akatsuki_plus.schedule_failure_webhook(
             fields={
                 "Reason": "supporter_deprecated",
                 "User ID": user_id,
@@ -317,7 +247,7 @@ async def process_notification(
                 "request_id": x_request_id,
             },
         )
-        schedule_failure_webhook(
+        akatsuki_plus.schedule_failure_webhook(
             fields={
                 "Reason": "invalid_donation_tier",
                 "Donation Tier": donation_tier,
@@ -337,7 +267,7 @@ async def process_notification(
                 "request_id": x_request_id,
             },
         )
-        schedule_failure_webhook(
+        akatsuki_plus.schedule_failure_webhook(
             fields={
                 "Reason": "invalid_donation_amount",
                 "Donation Amount": donation_amount,
@@ -347,86 +277,14 @@ async def process_notification(
         )
         return Response(status_code=200)
 
-    privileges = user["privileges"]
-    now = int(time.time())
-    subscription_bits = Privileges.PREMIUM | Privileges.SUPPORTER
-    donor_expire = now
-    if privileges & subscription_bits == subscription_bits:
-        donor_expire = max(user["donor_expire"], now)
-    donor_expire = min(donor_expire + int(months_to_seconds(donation_months)), I32_MAX)
-    privileges |= subscription_bits
-
-    user_badge_ids = [
-        b["badge"]
-        for b in await user_badges.fetch_all(user_id)
-        if b["badge"] != SUPPORTER_BADGE_ID
-    ]
-    if PREMIUM_BADGE_ID not in user_badge_ids:
-        user_badge_ids.append(PREMIUM_BADGE_ID)
-
-    user_badge_ids = user_badge_ids[:BADGE_LIMIT]
-
-    logging.info(
-        "Granting donation perks to user",
-        extra={
-            "user_id": user_id,
-            "username": username,
-            "donation_tier": donation_tier,
-            "donation_months": donation_months,
-            "donation_amount": donation_amount,
-            "donation_currency": donation_currency,
-            "new_privileges": privileges,
-            "new_donor_expire": donor_expire,
-            "new_user_badges": user_badge_ids,  # TODO: nicer format
-            "transaction_id": transaction_id,
-            "request_id": x_request_id,
-        },
+    await akatsuki_plus.grant(
+        user,
+        months=donation_months,
+        amount=donation_amount,
+        currency=donation_currency,
+        transaction_id=transaction_id,
+        notification=notification,
+        request_id=x_request_id,
     )
-    schedule_success_webhook(
-        fields={
-            "User ID": user_id,
-            "Username": username,
-            "Donation Tier": donation_tier,
-            "Donation Months": donation_months,
-            "Donation Amount": round(donation_amount, 2),
-            "Donation Currency": donation_currency,
-            "New Privileges": privileges,
-            "New Donor Expire": datetime.fromtimestamp(donor_expire),
-            "New User Badges": user_badge_ids,
-            "Transaction ID": transaction_id,
-            "Request ID": x_request_id,
-        },
-    )
-
-    # make writes to the database
-    if settings.SHOULD_WRITE_TO_USERS_DB:
-        async with clients.database.transaction():
-            # PayPal can send a notification twice at once. The second one waits here
-            # until the first is saved, and must not grant anything.
-            is_new = await notifications.insert(
-                transaction_id=transaction_id,
-                notification=notification,
-            )
-            if not is_new:
-                logging.warning(
-                    "Failed to process IPN notification",
-                    extra={
-                        "reason": "transaction_already_processed",
-                        "transaction_id": transaction_id,
-                        "request_id": x_request_id,
-                    },
-                )
-                return Response(status_code=200)
-
-            await users.grant_akatsuki_plus(
-                user_id,
-                months=donation_months,
-                donor_expire=donor_expire,
-                privileges=privileges,
-            )
-
-            await user_badges.delete_by_user_id(user_id)
-            for badge_id in user_badge_ids:
-                await user_badges.insert(user_id, badge_id)
 
     return Response(status_code=200)

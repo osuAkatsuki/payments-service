@@ -53,6 +53,22 @@ async def fetch_by_username(username: str) -> User | None:
     return cast(User, dict(user._mapping)) if user is not None else None
 
 
+async def fetch_by_typed_username(username: str) -> User | None:
+    """Ignores capitals, spaces around it, and whether spaces are underscores."""
+    if not username.isascii():
+        # No username has these, and MySQL can't compare them with the column.
+        return None
+    user = await clients.database.fetch_one(
+        query="""\
+            SELECT *
+            FROM users
+            WHERE username_safe = :username_safe
+        """,
+        values={"username_safe": username.strip().lower().replace(" ", "_")},
+    )
+    return cast(User, dict(user._mapping)) if user is not None else None
+
+
 async def grant_akatsuki_plus(
     user_id: int,
     *,
