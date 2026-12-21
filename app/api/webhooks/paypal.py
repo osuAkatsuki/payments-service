@@ -278,7 +278,7 @@ async def process_notification(
         return Response(status_code=200)
 
     await akatsuki_plus.grant(
-        user,
+        user_id,
         months=donation_months,
         amount=donation_amount,
         currency=donation_currency,

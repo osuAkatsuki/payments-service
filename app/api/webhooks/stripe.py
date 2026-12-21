@@ -32,15 +32,19 @@ def get_typed_username(session: dict[str, Any]) -> str | None:
 
 def get_paid_months(session: dict[str, Any]) -> int | None:
     """The months that the amount pays for, or none if it isn't their exact price."""
-    price = int(akatsuki_plus.PREMIUM_MONTHLY_PRICE * 100)
+    price = akatsuki_plus.PREMIUM_MONTHLY_PRICE_CENTS
     total = session["amount_total"]
-    is_discounted = total != session["amount_subtotal"]
-    if session["currency"] != "usd" or is_discounted or total <= 0 or total % price:
+    is_adjusted = total != session["amount_subtotal"]
+    if session["currency"] != "usd" or is_adjusted or total <= 0 or total % price:
         return None
     return total // price
 
 
-def report_failure(reason: str, session: dict[str, Any], request_id: str) -> None:
+async def report_failure(
+    reason: str,
+    session: dict[str, Any],
+    request_id: str,
+) -> Response:
     """Tell the team about a payment that they have to look at themselves."""
     logging.error(
         "Failed to process Stripe payment",
@@ -50,17 +54,20 @@ def report_failure(reason: str, session: dict[str, Any], request_id: str) -> Non
             "request_id": request_id,
         },
     )
-    akatsuki_plus.schedule_failure_webhook(
+    was_reported = await akatsuki_plus.report_failure(
         fields={
             "Reason": reason,
             "Provider": "Stripe",
-            "Typed Username": get_typed_username(session),
+            # Discord would show what the buyer typed as links and mentions otherwise.
+            "Typed Username": f"`{str(get_typed_username(session)).replace('`', '')!r}`",
             "Amount": f"{session['amount_total'] / 100:.2f} {session['currency']}",
             "Payment": session["payment_intent"],
             "Transaction ID": session["id"],
             "Request ID": request_id,
         },
     )
+    # Otherwise Stripe tries again for up to three days, so that the team hears of it.
+    return Response(status_code=200 if was_reported else 503)
 
 
 @router.post("/webhooks/stripe")
@@ -76,6 +83,9 @@ async def process_event(
         )
         # Stripe tries again for up to three days.
         return Response(status_code=503)
+
+    if not stripe_signature.isascii():
+        return Response(status_code=400)
 
     payload = (await request.body()).decode(errors="replace")
     try:
@@ -97,27 +107,24 @@ async def process_event(
         return Response(status_code=200)
 
     session = event["data"]["object"]
-    if session["payment_status"] != "paid":
+    if session["payment_status"] == "unpaid":
         # The other event follows when the money arrives.
         return Response(status_code=200)
 
     months = get_paid_months(session)
     if months is None:
-        report_failure("unexpected_amount", session, x_request_id)
-        return Response(status_code=200)
+        return await report_failure("unexpected_amount", session, x_request_id)
 
     typed_username = get_typed_username(session)
     if typed_username is None:
-        report_failure("no_username", session, x_request_id)
-        return Response(status_code=200)
+        return await report_failure("no_username", session, x_request_id)
 
     user = await users.fetch_by_typed_username(typed_username)
     if user is None:
-        report_failure("user_not_found", session, x_request_id)
-        return Response(status_code=200)
+        return await report_failure("user_not_found", session, x_request_id)
 
     await akatsuki_plus.grant(
-        user,
+        user["id"],
         months=months,
         amount=session["amount_total"] / 100,
         currency=session["currency"],

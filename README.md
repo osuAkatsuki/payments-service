@@ -10,9 +10,11 @@ Handling all payment related processing for Akatsuki
 | Stripe | `/webhooks/stripe` | the username that the buyer types on the payment page | the amount, at $5 per month |
 
 A payment that can't be matched to a player or a number of months grants nothing. It's posted to
-Discord with the typed username, the amount and the payment, for the team to look at.
+Discord for the team to look at. For Stripe, that has the typed username, the amount and the payment.
 
 ### Setting up Stripe
+
+Everything that the Stripe account sells through payment links has to be Akatsuki+.
 
 1. The payment link needs a required text field with the key `username`, a price of $5 USD, and a quantity
    that buyers can change.

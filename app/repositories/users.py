@@ -53,10 +53,21 @@ async def fetch_by_username(username: str) -> User | None:
     return cast(User, dict(user._mapping)) if user is not None else None
 
 
+async def fetch_and_lock(user_id: int) -> User:
+    """Nobody else can change the user until the current transaction ends."""
+    user = await clients.database.fetch_one(
+        query="SELECT * FROM users WHERE id = :user_id FOR UPDATE",
+        values={"user_id": user_id},
+    )
+    if user is None:
+        raise LookupError(f"user {user_id} doesn't exist")
+    return cast(User, dict(user._mapping))
+
+
 async def fetch_by_typed_username(username: str) -> User | None:
     """Ignores capitals, spaces around it, and whether spaces are underscores."""
     if not username.isascii():
-        # No username has these, and MySQL can't compare them with the column.
+        # No username has these, and MySQL fails to compare those outside latin1.
         return None
     user = await clients.database.fetch_one(
         query="""\

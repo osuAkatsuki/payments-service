@@ -5,7 +5,6 @@ import json
 import time
 from typing import Any
 from unittest.mock import AsyncMock
-from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
@@ -24,12 +23,12 @@ client = TestClient(app)
 class Outcome:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.grant = AsyncMock()
-        self.failure = Mock()
+        self.failure = AsyncMock(return_value=True)
         fetch = AsyncMock(
             side_effect=lambda name: {"id": 1001} if name == "Mika" else None,
         )
         monkeypatch.setattr(akatsuki_plus, "grant", self.grant)
-        monkeypatch.setattr(akatsuki_plus, "schedule_failure_webhook", self.failure)
+        monkeypatch.setattr(akatsuki_plus, "report_failure", self.failure)
         monkeypatch.setattr(users, "fetch_by_typed_username", fetch)
 
     @property
@@ -40,9 +39,9 @@ class Outcome:
 
     @property
     def reason(self) -> str | None:
-        if not self.failure.called:
+        if self.failure.await_args is None:
             return None
-        return self.failure.call_args.kwargs["fields"]["Reason"]
+        return self.failure.await_args.kwargs["fields"]["Reason"]
 
 
 @pytest.fixture
@@ -109,7 +108,14 @@ def test_late_payment_is_granted_once_the_money_arrives(outcome: Outcome) -> Non
         (checkout(username="nobody"), "user_not_found"),
         (checkout(username=None), "no_username"),
         (checkout(amount_total=200), "unexpected_amount"),
-        (checkout(amount_total=0), "unexpected_amount"),
+        (
+            checkout(
+                amount_total=0,
+                amount_subtotal=500,
+                payment_status="no_payment_required",
+            ),
+            "unexpected_amount",
+        ),
         (checkout(amount_subtotal=1000), "unexpected_amount"),
         (checkout(currency="eur"), "unexpected_amount"),
     ],
@@ -124,6 +130,11 @@ def test_unclear_payment_goes_to_the_team(
     assert outcome.reason == reason
 
 
+def test_stripe_tries_again_until_the_team_was_told(outcome: Outcome) -> None:
+    outcome.failure.return_value = False
+    assert send(checkout(username="nobody")) == 503
+
+
 def test_other_events_do_nothing(outcome: Outcome) -> None:
     assert send({"id": "pi_1"}, event="payment_intent.succeeded") == 200
     assert outcome.months is None
@@ -133,7 +144,13 @@ def test_other_events_do_nothing(outcome: Outcome) -> None:
 def test_events_that_stripe_did_not_sign_are_refused(outcome: Outcome) -> None:
     assert send(checkout(), secret="whsec_other") == 400
     assert send(checkout(), sent_at=time.time() - 3600) == 400
-    assert client.post("/webhooks/stripe", content="{}").status_code == 400
+    for signature in ("", "t=9999999999,v1=\xe9"):
+        response = client.post(
+            "/webhooks/stripe",
+            content="{}",
+            headers={"stripe-signature": signature.encode("latin1")},
+        )
+        assert response.status_code == 400
     assert outcome.months is None
 
 
