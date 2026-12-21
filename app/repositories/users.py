@@ -60,7 +60,7 @@ async def grant_akatsuki_plus(
     donor_expire: int,
     privileges: int,
 ) -> None:
-    """Give a user the months that were bought, and add them to all that they ever had."""
+    """Give a user the months that were bought, and add them to all that were ever bought for them."""
     await clients.database.execute(
         query=f"""\
             UPDATE users

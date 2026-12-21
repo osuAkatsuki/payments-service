@@ -3,6 +3,9 @@ from datetime import datetime
 from typing import Any
 from typing import TypedDict
 
+from pymysql.constants import ER
+from pymysql.err import IntegrityError
+
 from app import clients
 
 
@@ -26,15 +29,21 @@ async def already_processed(transaction_id: str) -> bool:
     return rec is not None
 
 
-async def insert(transaction_id: str, notification: dict[str, Any]) -> None:
-    await clients.database.execute(
-        query="""\
-            INSERT INTO notifications (transaction_id, notification)
-                 VALUES (:transaction_id, :notification)
-        """,
-        values={
-            "transaction_id": transaction_id,
-            "notification": json.dumps(notification),
-        },
-    )
-    return None
+async def insert(transaction_id: str, notification: dict[str, Any]) -> bool:
+    """Returns false, without a change, if the transaction is already there."""
+    try:
+        await clients.database.execute(
+            query="""\
+                INSERT INTO notifications (transaction_id, notification)
+                     VALUES (:transaction_id, :notification)
+            """,
+            values={
+                "transaction_id": transaction_id,
+                "notification": json.dumps(notification),
+            },
+        )
+    except IntegrityError as exc:
+        if exc.args[0] != ER.DUP_ENTRY:
+            raise
+        return False
+    return True
