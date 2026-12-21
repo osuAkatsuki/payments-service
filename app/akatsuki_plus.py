@@ -73,8 +73,19 @@ async def report_failure(fields: dict[str, Any]) -> bool:
     try:
         response = await make_failure_webhook(fields).execute()
         response.raise_for_status()
-    except httpx.HTTPError:
-        logging.exception("Failed to tell Discord about a payment")
+    except httpx.HTTPError as error:
+        # The error's text has the webhook's address, which lets anyone post there.
+        logging.error(
+            "Failed to tell Discord about a payment",
+            extra={
+                "error_type": type(error).__name__,
+                "status_code": (
+                    error.response.status_code
+                    if isinstance(error, httpx.HTTPStatusError)
+                    else None
+                ),
+            },
+        )
         return False
     return True
 

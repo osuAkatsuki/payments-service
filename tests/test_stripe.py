@@ -6,6 +6,7 @@ import time
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -109,12 +110,8 @@ def test_late_payment_is_granted_once_the_money_arrives(outcome: Outcome) -> Non
         (checkout(username=None), "no_username"),
         (checkout(amount_total=200), "unexpected_amount"),
         (
-            checkout(
-                amount_total=0,
-                amount_subtotal=500,
-                payment_status="no_payment_required",
-            ),
-            "unexpected_amount",
+            checkout(payment_status="no_payment_required"),
+            "not_paid",
         ),
         (checkout(amount_subtotal=1000), "unexpected_amount"),
         (checkout(currency="eur"), "unexpected_amount"),
@@ -165,3 +162,20 @@ def test_stripe_tries_again_while_the_secret_is_missing(
 
 def test_username_in_another_script_is_nobody() -> None:
     assert asyncio.run(users.fetch_by_typed_username("ミカ")) is None
+
+
+@pytest.mark.parametrize("status", [204, 500])
+def test_discord_failure_is_noticed_without_logging_its_address(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+) -> None:
+    url = "https://discord.test/api/webhooks/1/secret"
+    response = httpx.Response(status, request=httpx.Request("POST", url))
+    execute = AsyncMock(return_value=response)
+    monkeypatch.setattr(akatsuki_plus.AsyncDiscordWebhook, "execute", execute)
+
+    was_reported = asyncio.run(akatsuki_plus.report_failure({"Reason": "x"}))
+
+    assert was_reported == (status == 204)
+    assert "secret" not in caplog.text

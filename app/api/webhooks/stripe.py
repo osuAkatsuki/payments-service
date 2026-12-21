@@ -110,6 +110,8 @@ async def process_event(
     if session["payment_status"] == "unpaid":
         # The other event follows when the money arrives.
         return Response(status_code=200)
+    if session["payment_status"] != "paid":
+        return await report_failure("not_paid", session, x_request_id)
 
     months = get_paid_months(session)
     if months is None:
