@@ -140,10 +140,12 @@ async def grant(
 
         now = int(time.time())
         subscription_bits = Privileges.PREMIUM | Privileges.SUPPORTER
-        donor_expire = now
-        if user["privileges"] & subscription_bits == subscription_bits:
-            donor_expire = max(user["donor_expire"], now)
-        donor_expire = min(donor_expire + months_to_seconds(months), I32_MAX)
+        has_akatsuki_plus = (
+            user["privileges"] & subscription_bits == subscription_bits
+            and user["donor_expire"] > now
+        )
+        start = user["donor_expire"] if has_akatsuki_plus else now
+        donor_expire = min(start + months_to_seconds(months), I32_MAX)
         privileges = user["privileges"] | subscription_bits
 
         user_badge_ids = [
@@ -160,6 +162,8 @@ async def grant(
             months=months,
             donor_expire=donor_expire,
             privileges=privileges,
+            # Staff can take it away, and buying more months doesn't undo that.
+            allow_custom_badge=not has_akatsuki_plus,
         )
         await user_badges.delete_by_user_id(user_id)
         for badge_id in user_badge_ids:

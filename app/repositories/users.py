@@ -86,6 +86,7 @@ async def grant_akatsuki_plus(
     months: int,
     donor_expire: int,
     privileges: int,
+    allow_custom_badge: bool,
 ) -> None:
     """Give a user the months that were bought, and add them to all that were ever bought for them."""
     await clients.database.execute(
@@ -93,6 +94,7 @@ async def grant_akatsuki_plus(
             UPDATE users
             SET donor_expire = :donor_expire,
                 privileges = :privileges,
+                can_custom_badge = can_custom_badge OR :allow_custom_badge,
                 akatsuki_plus_months = akatsuki_plus_months + :months
             WHERE id = :user_id
         """,
@@ -101,6 +103,7 @@ async def grant_akatsuki_plus(
             "months": months,
             "donor_expire": donor_expire,
             "privileges": privileges,
+            "allow_custom_badge": allow_custom_badge,
         },
     )
     return None
