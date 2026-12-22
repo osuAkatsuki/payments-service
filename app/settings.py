@@ -25,6 +25,9 @@ DB_PASS = os.environ["DB_PASS"]
 
 PAYPAL_BUSINESS_EMAIL = os.environ["PAYPAL_BUSINESS_EMAIL"]
 
+# Without it, Stripe purchases aren't granted. PayPal is unaffected.
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+
 DISCORD_WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
 
 # temp/feature flags
